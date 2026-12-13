@@ -33,11 +33,25 @@ const api = `https://api.telegram.org/bot${BOT_TOKEN}`;
 const hashToken = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 async function telegram(method, payload = {}) {
-  const response = await fetch(`${api}/${method}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload)
-  });
-  const data = await response.json();
-  if (!data.ok) throw new Error(data.description || `Telegram ${method} failed`);
+  let response;
+  try {
+    response = await fetch(`${api}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(method === 'getUpdates' ? 40000 : 15000)
+    });
+  } catch (error) {
+    throw new Error(`Telegram ${method} network error: ${error.name}`);
+  }
+  const raw = await response.text();
+  let data;
+  try { data = JSON.parse(raw); }
+  catch { throw new Error(`Telegram ${method} returned HTTP ${response.status} with a non-JSON response`); }
+  if (!response.ok || !data.ok) {
+    const detail = data.description || data.error || 'Unknown Telegram API error';
+    throw new Error(`Telegram ${method} HTTP ${response.status}: ${detail}`);
+  }
   return data.result;
 }
 
@@ -122,18 +136,36 @@ async function handleUpdate(update) {
   await telegram('sendMessage', { chat_id: chatId, text: 'Unknown command. Gamitin ang /help.' });
 }
 
+async function diagnoseTelegram() {
+  try {
+    const me = await telegram('getMe');
+    console.log(`Telegram authentication OK; bot username: @${me.username || 'unknown'}`);
+    const webhook = await telegram('getWebhookInfo');
+    const configured = Boolean(webhook.url);
+    console.log(`Telegram webhook configured: ${configured}${configured ? ' (polling may conflict)' : ''}`);
+    if (configured) console.error('Action required: remove the existing webhook in BotFather or explicitly switch this app to webhook mode before polling.');
+    return true;
+  } catch (error) {
+    console.error('Telegram startup diagnostic failed:', error.message);
+    return false;
+  }
+}
+
 let offset = 0;
 async function pollTelegram() {
+  let retryDelay = 3000;
   while (true) {
     try {
       const updates = await telegram('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] });
+      retryDelay = 3000;
       for (const update of updates) {
         offset = update.update_id + 1;
         try { await handleUpdate(update); } catch (error) { console.error('Update handler:', error.message); }
       }
     } catch (error) {
       console.error('Telegram polling:', error.message);
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      await new Promise(resolve => setTimeout(resolve, retryDelay));
+      retryDelay = Math.min(retryDelay * 2, 60000);
     }
   }
 }
@@ -142,4 +174,5 @@ app.get('/share/:token', (_req, res) => res.sendFile(new URL('./public/share.htm
 // Delete precise coordinates 24 hours after sharing.
 setInterval(() => pool.query("UPDATE location_requests SET latitude = NULL, longitude = NULL, accuracy_m = NULL WHERE used_at < NOW() - INTERVAL '24 hours'").catch(e => console.error('Retention cleanup:', e.message)), 60 * 60 * 1000).unref();
 app.listen(PORT, '0.0.0.0', () => console.log(`GPS consent app listening on ${PORT}`));
+await diagnoseTelegram();
 pollTelegram();
