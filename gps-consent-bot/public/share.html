@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer"><title>One-time location sharing</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:#f3f5f8;color:#172033;font:16px system-ui,-apple-system,Segoe UI,sans-serif}.card{max-width:520px;width:100%;background:white;border:1px solid #e2e7ef;border-radius:20px;padding:26px;box-shadow:0 12px 36px #17203312}h1{font-size:25px;margin:0 0 12px}.notice{background:#f0f6ff;border-radius:12px;padding:14px;line-height:1.55}.muted{color:#596579;line-height:1.6}button{width:100%;border:0;border-radius:12px;padding:15px 18px;font-weight:700;font-size:16px;background:#1769e0;color:white;margin-top:18px}button:disabled{opacity:.55}.status{margin-top:16px;line-height:1.5;overflow-wrap:anywhere}.small{font-size:13px;color:#68758a;margin-top:16px}
+  </style>
+</head>
+<body><main class="card">
+  <h1>One-time location sharing</h1>
+  <p class="muted">May humihiling sa iyo na kusang magbahagi ng iyong kasalukuyang lokasyon nang isang beses.</p>
+  <div class="notice"><strong>Bago magpatuloy:</strong><br>Kapag pinindot mo ang button at pinayagan ang GPS permission ng iyong browser, ipapadala ang iyong latitude at longitude sa taong gumawa ng request. Hindi ito live tracking at hindi kukunin ang lokasyon kung hindi ka papayag.</div>
+  <p class="muted">Maaari mong tanggihan o isara ang page anumang oras. Ang link ay isang beses lang magagamit at may expiration.</p>
+  <button id="share" disabled>Payag ako — ibahagi ang lokasyon ko</button>
+  <div class="status" id="status" role="status" aria-live="polite">Sinusuri ang link…</div>
+  <p class="small">Tip: Kailangan ng HTTPS, naka-on na location services, at pahintulot sa browser. Maaaring hindi eksakto ang GPS accuracy.</p>
+</main>
+<script>
+const token = location.pathname.split('/').pop();
+const button = document.getElementById('share');
+const statusEl = document.getElementById('status');
+const say = (message) => statusEl.textContent = message;
+async function check(){
+  try { const r = await fetch(`/api/request/${encodeURIComponent(token)}`, {cache:'no-store'}); const d = await r.json(); if(!r.ok) throw new Error(d.error || 'Hindi valid ang link.'); button.disabled = false; say('Valid ang link. Basahin ang paunawa sa itaas bago pumayag.'); }
+  catch(e){ say(e.message); button.disabled = true; }
+}
+button.addEventListener('click', () => {
+  if (!navigator.geolocation) { say('Hindi suportado ng browser ang GPS location.'); return; }
+  button.disabled = true; say('Humihingi ng GPS permission. Piliin ang Allow kung nais mong ibahagi ang lokasyon.');
+  navigator.geolocation.getCurrentPosition(async (position) => {
+    try {
+      const r = await fetch(`/api/share/${encodeURIComponent(token)}`, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({latitude:position.coords.latitude, longitude:position.coords.longitude, accuracy:position.coords.accuracy})});
+      const d = await r.json(); if(!r.ok) throw new Error(d.error || 'Hindi naipadala.');
+      say('Matagumpay na naibahagi ang lokasyon nang isang beses. Maaari mo nang isara ang page.');
+    } catch(e){ say(e.message); button.disabled = false; }
+  }, (error) => { const messages = {1:'Hindi ka nagbigay ng GPS permission. Walang lokasyong ipinadala.',2:'Hindi makuha ang lokasyon. Subukan sa lugar na may mas magandang GPS signal.',3:'Nag-timeout ang GPS request. Maaari mong subukan muli.'}; say(messages[error.code] || 'Hindi makuha ang lokasyon.'); button.disabled = false; }, {enableHighAccuracy:true, timeout:20000, maximumAge:0});
+});
+check();
+</script></body></html>
