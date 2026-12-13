@@ -37,28 +37,39 @@ const api = `https://api.telegram.org/bot${BOT_TOKEN}`;
 const hashToken = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 async function telegram(method, payload = {}) {
-  let response;
-  try {
-    response = await fetch(`${api}/${method}`, {
+  // Use Node's native HTTPS client for explicit socket, TLS, status and body diagnostics.
+  const { request } = await import('node:https');
+  const body = JSON.stringify(payload);
+  const timeoutMs = method === 'getUpdates' ? 40000 : 20000;
+  return await new Promise((resolve, reject) => {
+    const req = request(`${api}/${method}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(method === 'getUpdates' ? 40000 : 15000)
+      family: 6,
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'connection': 'close' },
+      timeout: timeoutMs
+    }, (response) => {
+      let raw = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { raw += chunk; });
+      response.on('end', () => {
+        let data;
+        try { data = JSON.parse(raw); }
+        catch { reject(new Error(`Telegram ${method} returned HTTP ${response.statusCode} with non-JSON body`)); return; }
+        if (response.statusCode < 200 || response.statusCode >= 300 || !data.ok) {
+          reject(new Error(`Telegram ${method} HTTP ${response.statusCode}: ${data.description || data.error || 'Unknown Telegram API error'}`));
+          return;
+        }
+        resolve(data.result);
+      });
+      response.on('error', error => reject(new Error(`Telegram ${method} response error: ${error.code || error.message}`)));
     });
-  } catch (error) {
-    const cause = error.cause;
-    const detail = cause?.code || cause?.message || error.name;
-    throw new Error(`Telegram ${method} network error: ${error.name} (${detail})`);
-  }
-  const raw = await response.text();
-  let data;
-  try { data = JSON.parse(raw); }
-  catch { throw new Error(`Telegram ${method} returned HTTP ${response.status} with a non-JSON response`); }
-  if (!response.ok || !data.ok) {
-    const detail = data.description || data.error || 'Unknown Telegram API error';
-    throw new Error(`Telegram ${method} HTTP ${response.status}: ${detail}`);
-  }
-  return data.result;
+    req.on('socket', socket => {
+      socket.on('secureConnect', () => console.log(`Telegram ${method}: TLS connected via IPv${socket.remoteFamily === 'IPv6' ? '6' : '4'}`));
+    });
+    req.on('timeout', () => req.destroy(new Error('HTTPS request timed out')));
+    req.on('error', error => reject(new Error(`Telegram ${method} HTTPS error: ${error.code || error.message}`)));
+    req.end(body);
+  });
 }
 
 await pool.query(`CREATE TABLE IF NOT EXISTS location_requests (
