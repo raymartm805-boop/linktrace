@@ -42,10 +42,11 @@ async function telegram(method, payload = {}) {
   const body = JSON.stringify(payload);
   const timeoutMs = method === 'getUpdates' ? 40000 : 20000;
   return await new Promise((resolve, reject) => {
+    const useGet = Object.keys(payload).length === 0;
     const req = request(`${api}/${method}`, {
-      method: 'POST',
+      method: useGet ? 'GET' : 'POST',
       family: 4,
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'connection': 'close' },
+      headers: { ...(useGet ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }), 'connection': 'close' },
       timeout: timeoutMs
     }, (response) => {
       let raw = '';
@@ -56,7 +57,7 @@ async function telegram(method, payload = {}) {
         try { data = JSON.parse(raw); }
         catch { reject(new Error(`Telegram ${method} returned HTTP ${response.statusCode} with non-JSON body`)); return; }
         if (response.statusCode < 200 || response.statusCode >= 300 || !data.ok) {
-          reject(new Error(`Telegram ${method} HTTP ${response.statusCode}: ${data.description || data.error || 'Unknown Telegram API error'}`));
+          reject(new Error(`Telegram ${method} HTTP ${response.statusCode}: ${data.description || data.error || 'Unknown Telegram API error'}; body=${raw.slice(0, 300)}; server=${response.headers.server || 'unknown'}`));
           return;
         }
         resolve(data.result);
@@ -68,7 +69,7 @@ async function telegram(method, payload = {}) {
     });
     req.on('timeout', () => req.destroy(new Error('HTTPS request timed out')));
     req.on('error', error => reject(new Error(`Telegram ${method} HTTPS error: ${error.code || error.message}`)));
-    req.end(body);
+    req.end(useGet ? undefined : body);
   });
 }
 
