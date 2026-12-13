@@ -44,7 +44,7 @@ async function telegram(method, payload = {}) {
   return await new Promise((resolve, reject) => {
     const req = request(`${api}/${method}`, {
       method: 'POST',
-      family: 6,
+      family: 4,
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'connection': 'close' },
       timeout: timeoutMs
     }, (response) => {
