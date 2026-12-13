@@ -1,6 +1,10 @@
 import express from 'express';
 import pg from 'pg';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
+
+// Railway outbound IPv6 is enabled; prefer Telegram's AAAA route when available.
+dns.setDefaultResultOrder('ipv6first');
 
 const { Pool } = pg;
 const app = express();
@@ -42,7 +46,9 @@ async function telegram(method, payload = {}) {
       signal: AbortSignal.timeout(method === 'getUpdates' ? 40000 : 15000)
     });
   } catch (error) {
-    throw new Error(`Telegram ${method} network error: ${error.name}`);
+    const cause = error.cause;
+    const detail = cause?.code || cause?.message || error.name;
+    throw new Error(`Telegram ${method} network error: ${error.name} (${detail})`);
   }
   const raw = await response.text();
   let data;
